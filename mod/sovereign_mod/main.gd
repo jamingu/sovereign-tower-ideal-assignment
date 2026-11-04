@@ -60,7 +60,8 @@ const COMMANDS := ["state", "assign", "report", "clear", "score2", "detail", "sp
                    "load", "table", "tree", "achievements", "clean_achievements",
                    "test_lock", "test_required", "wheel", "outcomes", "test_outcome",
                    "scores", "options", "options_state", "choices", "test_choice",
-                   "why"]
+                   "why", "roster", "test_roster", "test_quests", "show_knights",
+                   "click_test", "shot", "quit"]
 
 ## Achievements fired by mistake during tuning: a "populate" command (since removed)
 ## recruited the whole round table at once, which unlocked the recruitment
@@ -93,6 +94,8 @@ const DEFAULTS := {
     "fast_ending": true,
     "ending_speed": 3.0,
     "result_speed": 4.0,
+    # Changes the rules of the game, so it is the one switch that starts OFF.
+    "unlimited_roster": false,
 }
 
 ## What the options screen offers to tick: setting key -> label, in display order.
@@ -109,6 +112,7 @@ const OPTIONS := [
     ["wheel_numbers", "Difficulty wheel: show the numbers"],
     ["fast_results", "Speed up the end-of-cycle results screen"],
     ["fast_ending", "Speed up the ending sequence"],
+    ["unlimited_roster", "Round table: no knight limit (recruit beyond 6 / 8 / 10)"],
 ]
 
 var settings := {}
@@ -162,6 +166,10 @@ var _spin := 0                     # current frame of the loader
 
 func _ready() -> void:
     _load_settings()
+    # First, and unconditionally: GameState instantiates its CharacterManager one
+    # frame after start-up, and the script has to be swapped before that. The
+    # switch itself is read later, on every call.
+    _install_roster()
     get_tree().node_added.connect(_on_node_added)
     get_tree().node_removed.connect(_on_node_removed)
     # Everything is built and started unconditionally; each feature checks its own
@@ -1260,6 +1268,53 @@ func _run_command(name: String) -> String:
             return sv2.shop_report()
         "why":
             return _dump_why()
+        "roster":
+            return _dump_roster()
+        "test_roster":
+            return _test_roster()
+        "test_quests":
+            return _test_quests()
+        "show_knights":
+            # The row only slides in once a quest is picked, and a board with no
+            # quest hides it outright (set_up(false) clears `visible`).
+            if not is_instance_valid(_roundtable):
+                return "round table not open"
+            # In the MORNING the table opens with set_up(false): slots stay empty.
+            # These two are what set_up(true) runs to fill them, minus the signal
+            # that wakes the tutorial.
+            var filled = _roundtable.knight_vignettes_display.knight_vignettes.get_child(0).knight
+            if filled == null:
+                _roundtable._connect_knight_vignettes()
+                _roundtable._set_up_knights()
+            var row = _roundtable.knight_vignettes_display
+            row.visible = true
+            row.modulate.a = 1.0
+            _roundtable.show_round_table_knights(true)
+            return "knight row shown"
+        "click_test":
+            # Real mouse clicks: one on a slot of the game's own (the control), one
+            # on the last slot the mod added and shrank whose knight can be picked.
+            # Proves the hit area follows the scale, not just the drawing.
+            if not is_instance_valid(_roundtable):
+                return "round table not open"
+            var row_box = _roundtable.knight_vignettes_display.knight_vignettes
+            var out := PackedStringArray(["row scale %.2f" % row_box.scale.x])
+            var targets := [row_box.get_child(0)]
+            for i in range(row_box.get_child_count() - 1, 11, -1):
+                var v = row_box.get_child(i)
+                if v.knight != null and not v.disabled:
+                    targets.append(v)
+                    break
+            for v in targets:
+                out.append(_click_slot(v))
+            return "\n".join(out)
+        "shot":
+            var img := get_viewport().get_texture().get_image()
+            var shot_path := ProjectSettings.globalize_path(MOD_DIR + "shot.png")
+            return "saved %s" % shot_path if img.save_png(shot_path) == OK else "screenshot failed"
+        "quit":
+            get_tree().quit()
+            return "quitting"
     return "not implemented: " + name
 
 
@@ -2230,8 +2285,51 @@ func _option_box(key: String, label: String, font_size: int) -> CheckBox:
     cb.add_theme_constant_override("h_separation", 14)
     cb.add_theme_color_override("font_color", Color(0.94, 0.94, 0.94))
     cb.add_theme_color_override("font_hover_color", ACCENT)
+    cb.add_theme_icon_override("checked", _check_icon(true))
+    cb.add_theme_icon_override("unchecked", _check_icon(false))
     cb.toggled.connect(_on_option_toggled.bind(key))
     return cb
+
+
+var _check_icons := {}             # true / false -> Texture2D, drawn once
+
+## The game's theme draws an unticked box in near-black: on this dark dialog it
+## vanished, and an unticked option read as a plain line of text. Both states get
+## our own icon so they still look like a pair.
+func _check_icon(on: bool) -> Texture2D:
+    if _check_icons.has(on):
+        return _check_icons[on]
+    const SIDE := 26
+    const BORDER := 3
+    var img := Image.create(SIDE, SIDE, false, Image.FORMAT_RGBA8)
+    img.fill(Color(0, 0, 0, 0))
+    var edge: Color = ACCENT if on else Color(0.85, 0.85, 0.85)
+    for y in range(SIDE):
+        for x in range(SIDE):
+            if x < BORDER or y < BORDER or x >= SIDE - BORDER or y >= SIDE - BORDER:
+                img.set_pixel(x, y, edge)
+            elif on:
+                img.set_pixel(x, y, ACCENT)
+    if on:
+        var ink := Color(0.07, 0.09, 0.12)
+        _stroke(img, Vector2(6.5, 13.5), Vector2(11.0, 18.0), 1.9, ink)
+        _stroke(img, Vector2(11.0, 18.0), Vector2(19.5, 8.0), 1.9, ink)
+    var tex := ImageTexture.create_from_image(img)
+    _check_icons[on] = tex
+    return tex
+
+
+## A round-ended line `r` px thick, stamped disc by disc: enough for a tick mark.
+func _stroke(img: Image, a: Vector2, b: Vector2, r: float, c: Color) -> void:
+    var steps: int = int(a.distance_to(b) * 3.0) + 1
+    for i in range(steps + 1):
+        var p: Vector2 = a.lerp(b, float(i) / steps)
+        for y in range(int(p.y - r) - 1, int(p.y + r) + 2):
+            for x in range(int(p.x - r) - 1, int(p.x + r) + 2):
+                if x < 0 or y < 0 or x >= img.get_width() or y >= img.get_height():
+                    continue
+                if Vector2(x + 0.5, y + 0.5).distance_to(p) <= r:
+                    img.set_pixel(x, y, c)
 
 
 func _on_option_toggled(enabled: bool, key: String) -> void:
@@ -3118,6 +3216,11 @@ func _on_node_added(n: Node) -> void:
         _kitchen = n
     elif _script_is(n, "scenes/cycle_transition/cycle_transition.gd"):
         _cycle_end = n
+    elif _script_is(n, VIGNETTES_SCRIPT) and not n.is_node_ready():
+        # Its slots are children: they only exist once the node is ready, and the
+        # screen that owns it fills them in its own _ready(), which comes after.
+        # A node merely moved in the tree is already ready and already has them.
+        n.ready.connect(_add_knight_slots.bind(n), CONNECT_ONE_SHOT)
 
 
 func _on_node_removed(n: Node) -> void:
@@ -3137,6 +3240,211 @@ func _on_node_removed(n: Node) -> void:
         # One screen of the chain closing does not mean the ending is over: the next
         # one is usually already up, and _process puts the speed back on its own.
         _restore_time_scale()
+
+
+# ------------------------------------------------- round table: no knight limit
+#
+# Two halves. roster.gd lifts the cap itself (the comment at its top says where the
+# game enforces it). It has to replace the game's CharacterManager script before
+# GameState instantiates character_manager.tscn, hence _install_roster() first thing
+# in _ready().
+#
+# The other half is the screen. Every knight picker in the game - round table,
+# forge, kitchen, training ground, intendancy, glossary - is the same scene,
+# knights_vignettes_display, with TWELVE slots built in. They all walk the slots by
+# get_child_count(), so a thirteenth knight raises no error: he is simply not drawn,
+# and a knight nobody can click cannot be sent on a quest. Adding slots before the
+# screen fills them is all it takes, and every one of those screens is rebuilt each
+# time it opens.
+
+const ROSTER_SCRIPT := "res://systems/autoloads/character_manager.gd"
+const VIGNETTES_SCRIPT := "scenes/roundtable/knights_vignettes_display.gd"
+
+var _roster_ext = null             # roster.gd once installed, null if it could not be
+
+
+func _install_roster() -> void:
+    var ext = _load_side("roster.gd")
+    if ext == null or not ext.can_instantiate():
+        _log("roster.gd unavailable: the round table keeps its limit")
+        return
+    # The script-extension trick mod loaders use: from now on, loading the game's
+    # path hands out roster.gd, which extends the original it stands in for.
+    ext.take_over_path(ROSTER_SCRIPT)
+    _roster_ext = ext
+
+
+## True once the game's CharacterManager really runs roster.gd. False before a game
+## is loaded, or if the game built it before the swap.
+func _roster_active() -> bool:
+    var cm = GameState.character_manager
+    return _roster_ext != null and cm != null and cm.get_script() == _roster_ext
+
+
+## Not tied to the switch: past twelve knights a slot is needed whatever the switch
+## says now (it may have been turned off after recruiting). Under twelve, no-op.
+func _add_knight_slots(display: Node) -> void:
+    if not is_instance_valid(display):
+        return
+    var cm = GameState.character_manager
+    var box = display.get("knight_vignettes")
+    if cm == null or not (box is Node):
+        return
+    var slots: Array[Node] = []
+    for c in box.get_children():
+        if c is KnightVignette:
+            slots.append(c)
+    var wanted: int = cm.roundtable_knights.size()
+    if slots.is_empty() or wanted <= slots.size():
+        return
+    # A fresh instance of the slot's own scene rather than duplicate(): a copy
+    # would keep its exported node references pointing into the original slot.
+    var packed = load(slots[slots.size() - 1].scene_file_path)
+    if not (packed is PackedScene):
+        return
+    for i in range(slots.size(), wanted):
+        var extra: Node = packed.instantiate()
+        extra.name = "SovModKnightVignette%d" % (i + 1)
+        box.add_child(extra)
+    if box is Control:
+        _fit_knight_row(box, slots[0], slots.size(), wanted)
+    _log("knight slots: %d -> %d" % [slots.size(), wanted])
+
+
+## Past twelve the row outgrows the room the game lays out for it: at twenty-four it
+## runs from one edge of the screen to the other, under the quest tab. So the row is
+## shrunk back to the width twelve knights take. curved_hbox.gd overlaps the slots by
+## 12 px from twelve knights on, hence the -12.
+## The pivot sits where the middle of the arc is drawn (the slots hang below their
+## container): shrinking around the bottom edge sank the row off the screen.
+func _fit_knight_row(box: Control, slot: Node, built_in: int, count: int) -> void:
+    var w: float = 90.0
+    if slot is Control:
+        w = maxf((slot as Control).custom_minimum_size.x, 1.0)
+    var room: float = built_in * w - (built_in - 1) * 12.0
+    var needed: float = count * w - (count - 1) * 12.0
+    var s: float = minf(1.0, room / needed)
+    box.pivot_offset_ratio = Vector2(0.5, 0.45)
+    box.scale = Vector2(s, s)
+
+
+func _dump_roster() -> String:
+    var lines := PackedStringArray()
+    lines.append("switch: %s" % settings.get("unlimited_roster", false))
+    lines.append("roster.gd installed: %s" % (_roster_ext != null))
+    var cm = GameState.character_manager
+    if cm == null:
+        lines.append("no game loaded")
+        return "\n".join(lines)
+    lines.append("running on the game's CharacterManager: %s" % _roster_active())
+    lines.append("knights at the table: %d (game limit %d)"
+                 % [cm.roundtable_knights.size(), cm.get_roundtable_size_limit()])
+    # Both answers, whatever the switch says now: that is the whole feature.
+    var saved = settings.get("unlimited_roster", false)
+    settings["unlimited_roster"] = false
+    var off: bool = cm.has_space_at_roundtable()
+    settings["unlimited_roster"] = true
+    var on: bool = cm.has_space_at_roundtable()
+    settings["unlimited_roster"] = saved
+    lines.append("room to recruit: switch off -> %s, switch on -> %s" % [off, on])
+    var displays: Array[Node] = []
+    _find_scripted(get_tree().root, VIGNETTES_SCRIPT, displays)
+    for d in displays:
+        var box = d.get("knight_vignettes")
+        var total := 0
+        var shown := 0
+        for c in box.get_children():
+            if c is KnightVignette:
+                total += 1
+                if c.visible:
+                    shown += 1
+        lines.append("picker %s: %d slots, %d shown, width %d px"
+                     % [d.get_parent().name, total, shown, int(box.size.x)])
+    return "\n".join(lines)
+
+
+## Bench: a real left click (move, press, release) in the middle of a knight slot.
+func _click_slot(v) -> String:
+    var at: Vector2 = (v.vignette_button as Control).get_global_rect().get_center()
+    var move := InputEventMouseMotion.new()
+    move.position = at
+    get_viewport().push_input(move, true)
+    for down in [true, false]:
+        var ev := InputEventMouseButton.new()
+        ev.button_index = MOUSE_BUTTON_LEFT
+        ev.pressed = down
+        ev.position = at
+        get_viewport().push_input(ev, true)
+    var picked = _roundtable.current_selected_knight
+    var want: String = "none" if v.knight == null else String(v.knight.character_ink_id)
+    var got: String = "none" if picked == null else String(picked.character_ink_id)
+    return "%s (%s, disabled %s) at %s -> selected %s: %s" % [
+        v.name, want, v.disabled, at, got, "OK" if got == want else "MISSED"]
+
+
+func _find_scripted(n: Node, suffix: String, out: Array[Node]) -> void:
+    if _script_is(n, suffix):
+        out.append(n)
+    for c in n.get_children():
+        _find_scripted(c, suffix, out)
+
+
+## TEST ONLY, through the bench. Seats every recruitable knight in memory, WITHOUT
+## the game's recruitment: _recruit_knight() emits knight_recruited, and the
+## achievement manager listens to it - that is how three Steam achievements were
+## once unlocked by mistake. Autosave is unplugged first so this never reaches the
+## save file; quit the game afterwards instead of playing on.
+func _test_roster() -> String:
+    var cm = GameState.character_manager
+    if cm == null:
+        return "no game loaded"
+    _unplug_autosave()
+    var added := PackedStringArray()
+    for k in cm.recruitable_knights:
+        if k in cm.roundtable_knights or k.is_dead:
+            continue
+        cm.roundtable_knights.append(k)
+        added.append(String(k.character_ink_id))
+    return "autosave unplugged; %d knights seated in memory: %s\nnow %d at the table" % [
+        added.size(), ", ".join(added), cm.roundtable_knights.size()]
+
+
+func _unplug_autosave() -> void:
+    var autosave := Callable(GameState.save_manager, "_on_autosave_trigger_event")
+    for sig in [SignalsEventBus.tower_view_ready, SignalsEventBus.audience_finished]:
+        if sig.is_connected(autosave):
+            sig.disconnect(autosave)
+
+
+## TEST ONLY, through the bench, same rules as _test_roster(): the end-game
+## ultimatums, the biggest teams in the game (one 8-seat, four 6-seat), put on the
+## board in memory to time the planner. Done by hand rather than through
+## unlock_quest_from_id(), which emits new_quest_unlocked.
+const TEST_QUESTS := ["quest_ultimatum_emperor_clash_of_knights",
+                      "quest_ultimatum_emperor_war_against_empire",
+                      "quest_ultimatum_emperor_war_make_diplomacy",
+                      "quest_ultimatum_emperor_ambush",
+                      "quest_ultimatum_emperor_world_domination"]
+
+
+func _test_quests() -> String:
+    var qm = GameState.quests_manager
+    if qm == null or GameState.character_manager == null:
+        return "no game loaded"
+    _unplug_autosave()
+    var added := PackedStringArray()
+    for id in TEST_QUESTS:
+        var q = qm.get_quest_from_id(id)
+        if q == null or q in qm.current_quests:
+            continue
+        q.selected_modifier = null
+        q.outcome = Quest.QuestOutcomes.UNDEFINED
+        q.assigned_knights = q.requested_knights.duplicate()
+        q.remaining_cycles_before_faillure = q.cycles_before_automatic_faillure
+        qm.current_quests.append(q)
+        added.append("%s (%d)" % [id, int(q.nb_requested_knights)])
+    return "autosave unplugged; %d quests on the board in memory:\n  %s" % [
+        added.size(), "\n  ".join(added)]
 
 
 # ------------------------------------------------------------------ the button

@@ -21,7 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 BUILD = os.path.join(ROOT, "build")
 STAGE = os.path.join(BUILD, "stage")
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 
 # Modules importes tardivement par st.py : PyInstaller ne les voit pas tous.
 HIDDEN = ["plan", "advise", "risk", "meals", "trans", "unrscc", "scnparse",
@@ -51,7 +51,7 @@ INSTALL
 
   Start the game from Steam. That is all - nothing to configure.
 
-  The mod is five plain .gd text files. No program is installed and nothing is
+  The mod is six plain .gd text files. No program is installed and nothing is
   run outside the game; you can read every line of it.
 
 UNINSTALL

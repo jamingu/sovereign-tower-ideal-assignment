@@ -6,9 +6,11 @@ button that works out the best assignment for the cycle for you.
 
 It is a helper, not a cheat: it never grants gold, items or progress. It only
 arranges knights and equipment you already own, exactly as you could by hand
-with a spreadsheet and a lot of patience.
+with a spreadsheet and a lot of patience. The one exception, lifting the round
+table's knight limit, changes a rule of the game: it is a separate checkbox and
+it is **off** until you tick it.
 
-**Five plain text files. No installer, no runtime, nothing to configure.**
+**Six plain text files. No installer, no runtime, nothing to configure.**
 Windows, Steam, tested on Sovereign Tower 1.1.
 
 ---
@@ -49,9 +51,21 @@ Windows, Steam, tested on Sovereign Tower 1.1.
 - **Faster results screen**: the end-of-cycle score bars, at your own pace.
 - **Faster ending**: the closing sequence, at your own pace.
 
-Every one of these is a checkbox, twelve in all. Open the mod's options from the
-main menu and turn off anything you would rather work out yourself. Meal and
-Train share a single checkbox, since they are one row of the panel.
+**Optional, off by default**
+
+- **No knight limit**: the round table normally holds 6 knights in act I, 8 in
+  act II and 10 in act III, and the audience option to recruit is greyed out once
+  it is full. Tick this and you can keep recruiting. Every knight picker (round
+  table, forge, kitchen, training ground, intendancy, glossary) makes room for
+  them, the row shrinking to fit past twelve. Unticking it later sends nobody
+  away; recruiting is simply greyed out again until you are back under the
+  limit. Recruiting more knights also brings the "recruit every knight"
+  achievement closer, as it would in an ordinary game.
+
+Every one of these is a checkbox, thirteen in all. Open the mod's options from
+the main menu, or press F9 in game, and turn off anything you would rather work
+out yourself. Meal and Train share a single checkbox, since they are one row of
+the panel.
 
 ---
 
@@ -69,7 +83,7 @@ Train share a single checkbox, since they are one row of the panel.
    `sovereign_tower_windows_build`.
 3. Start the game from Steam.
 
-That is the whole installation. The mod is five GDScript files that the game
+That is the whole installation. The mod is six GDScript files that the game
 loads itself; nothing is installed, nothing runs outside the game, and you can
 read every line of it before you trust it.
 
@@ -82,7 +96,7 @@ exactly what it was.
 
 ## Is this safe?
 
-- **No executable, anywhere.** The archive holds seven text files and nothing
+- **No executable, anywhere.** The archive holds eight text files and nothing
   else. There is no program to install and nothing runs outside the game.
 - **The game archive is untouched.** `sovereign_tower.pck` is never opened for
   writing. The mod is loaded from plain files next to the executable, through
@@ -90,7 +104,8 @@ exactly what it was.
 - **Your saves are untouched.** The mod reads the game's state; it never writes
   to a save. The game saves as usual, when it usually does.
 - **No achievement is triggered.** The mod never starts an audience, a dialogue
-  or a recruitment.
+  or a recruitment. With "No knight limit" ticked, recruiting is still yours to
+  do, in an audience, like any other.
 - **Nothing leaves your machine.** No network access of any kind.
 
 Back up your saves anyway, as with any mod. They live in
@@ -126,6 +141,12 @@ searching before it has tried everything and hand back a slightly less good
 arrangement. It watches free memory and steps back rather than risking the
 session. The assignment is still valid, just not always the best one available.
 
+Past twelve knights (only possible with "No knight limit"), each quest only
+considers the twelve knights who do the most for it on their own. Trying every
+team out of twenty-four knights would freeze the game for minutes on the
+end-game quests; this way it takes about two seconds. A pair of knights who only
+shine together can be overlooked.
+
 ---
 
 ## How it works
@@ -148,6 +169,7 @@ knights.
 | `scoring.gd` | Quest scoring, from the game's own rules. |
 | `special.gd` | The special cases, ported so hypothetical loadouts can be graded. |
 | `ink.gd` | Reads the compiled story, to name what an audience option offers. |
+| `roster.gd` | "No knight limit": answers the game's "is there room at the table?" check. |
 
 A Python version of the solver lives in this repository as well. It was the
 original implementation, it is no longer needed, and it stays as a reference to
