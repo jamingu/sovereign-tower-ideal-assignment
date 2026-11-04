@@ -362,3 +362,59 @@ Il suffirait de l'instancier et de lui poser `equipment`. Deux pieges :
 `_set_equipment()` **sort immediatement si le noeud n'est pas pret** — il faut
 l'ajouter a l'arbre et `await ready` AVANT de poser l'objet ; et un
 `AspectRatioContainer` n'a pas de taille propre, il lui faut un parent dimensionne.
+
+# Pas de limite de chevaliers  ✅ (2026-11-04, v2.2.0)
+
+Reglage `unlimited_roster`, **desactive par defaut** : c'est le seul interrupteur
+qui change une regle du jeu.
+
+## Ou le jeu impose la limite
+
+`character_manager.gd` : `get_roundtable_size_limit()` (6 / 8 / 10 selon l'acte) et
+`has_space_at_roundtable()`. Le **seul** appelant qui bloque est
+`dialogue_container._are_choice_conditions_met()` : une option d'audience marquee
+`HINT_RECRUITMENT` (62 dans l'ink) est grisee quand la table est pleine.
+`_recruit_knight()` ne verifie rien lui-meme.
+
+`roster.gd` etend `character_manager.gd` et ne remplace QUE `has_space_at_roundtable()`.
+La limite reste lue telle quelle ailleurs, expres : le succes FIFTY_FIFTY et le
+compteur du glossaire (« 7 / 6 ») s'en servent.
+
+Installation : `take_over_path()` au tout debut de `_ready()` de main.gd. GameState
+instancie `character_manager.tscn` une image apres le demarrage : le remplacement
+arrive avant. Verifie en jeu (`roster` au banc : « running on the game's
+CharacterManager: true »).
+
+## Les 12 cases d'ecran
+
+Table ronde, forge, cuisine, entrainement, intendance, glossaire : la meme scene
+`knights_vignettes_display`, 12 `KnightVignette` en dur, parcourues par
+`get_child_count()`. Un 13e chevalier n'est pas une erreur, il est juste invisible et
+inassignable. Le mod ajoute les cases au signal `ready` de la scene (avant le
+`_ready()` de l'ecran qui les remplit), en instanciant `knight_vignette.tscn` plutot
+que `duplicate()` (les references de noeuds exportees pointeraient vers l'original).
+Au-dela de 12, la rangee est reduite (`scale`) a la largeur de 12, pivot a
+(0.5, 0.45) : pivoter sur le bas faisait sortir la rangee de l'ecran.
+
+## Le solveur
+
+`_teams_for()` essaie toutes les equipes : 1,3 million pour l'ultimatum a 8 places
+avec 24 chevaliers, **220 s de jeu fige**, mesure. Au-dela de `TEAM_POOL_MAX` (12)
+candidats, `_promising()` garde les 12 meilleurs en solo, classes sur le score brut
+(`quest_value()` met tous les echecs a egalite). Meme plan, 2,3 s. Meme tri dans
+`_best_possible()`, sinon la sonde epuise `PROBE_EVALS` sur les premiers noms.
+
+## Pieges de test
+
+- `load` au banc declenche la sauvegarde auto (`tower_view_ready`) : sauvegarder
+  `saved_games` avant, restaurer et comparer les sha1 apres.
+- Jeu lance hors Steam : `API loaded no`, aucun succes possible.
+- Le MATIN, la table s'ouvre en `set_up(false)` : cases vides. `show_knights` les
+  remplit avec `_connect_knight_vignettes()` + `_set_up_knights()`.
+- Le tout premier clic injecte (`push_input`) d'une session est avale.
+- Commandes : `roster`, `test_roster`, `test_quests`, `show_knights`, `click_test`,
+  `shot`, `quit`. `test_roster` / `test_quests` n'utilisent jamais le recrutement ni
+  le deblocage de quete du jeu (signaux ecoutes par les succes) et debranchent
+  l'autosave d'abord.
+
+Valide en partie reelle par le joueur le 2026-11-04 : 7 chevaliers a l'acte I.

@@ -201,6 +201,11 @@ func _settle_last_chance() -> void:
 ## Judged with the gear the knights are ALREADY wearing - the gear climb runs later and
 ## can only improve on it - and without a meal, so a quest called winnable here is
 ## winnable with no further action from the player.
+##
+## Past TEAM_POOL_MAX candidates (only with the "no knight limit" switch) the walk
+## does take a shortlist after all: walked in seating order, an eight-seat quest with
+## twenty-four knights burns the whole PROBE_EVALS budget on the first few names and
+## calls a winnable quest lost. The best soloists, walked in full, are the better bet.
 func _best_possible(qi: int) -> float:
     var forced := PackedInt32Array()
     for ki in quests[qi]["locked"]:
@@ -209,6 +214,8 @@ func _best_possible(qi: int) -> float:
     for ki in free_knights:
         if not ki in forced:
             cands.append(ki)
+    if cands.size() > TEAM_POOL_MAX:
+        cands = _promising(qi, forced, cands, TEAM_POOL_MAX, true)
     var pick := PackedInt32Array()
     var size_max: int = mini(int(quests[qi]["nb"]), forced.size() + cands.size())
     return _best_walk(qi, cands, 0, forced, pick, size_max, NO_TEAM_SCORE)
@@ -1018,6 +1025,12 @@ const PLANS_KEPT := 40
 # board from hanging the plan.
 const MAX_NODES := 400000
 const MAX_CLIMB_PASSES := 40
+# Every team of every size is tried per quest, so the work grows like the number of
+# subsets: an eight-seat ultimatum is about a thousand teams out of ten knights, and
+# 1.3 million out of twenty-four - 220 s of frozen game, measured. The game never
+# seats more than ten, so this only bites with the "no knight limit" switch on;
+# past it, each quest only looks at its most promising candidates (_promising).
+const TEAM_POOL_MAX := 12
 
 var _nodes := 0
 var _qv_memo := {}
@@ -1266,6 +1279,8 @@ func _teams_for(qi: int, allowed: PackedInt32Array) -> Array:
     for ki in allowed:
         if not ki in forced:
             candidates.append(ki)
+    if candidates.size() > TEAM_POOL_MAX:
+        candidates = _promising(qi, forced, candidates, TEAM_POOL_MAX)
     var raw := []
     var size_max: int = mini(q["nb"], forced.size() + candidates.size())
     var pick := PackedInt32Array()
@@ -1284,6 +1299,28 @@ func _teams_for(qi: int, allowed: PackedInt32Array) -> Array:
             list.resize(TEAMS_PER_SIZE)
         out.append_array(list)
     out.sort_custom(func(a, b): return a["v"] > b["v"])
+    return out
+
+
+## The `n` candidates who do the most for quest `qi` on their own, next to the
+## knights it locks in. Ranked on the raw score, not on quest_value(): one knight
+## alone on a six-seat quest always fails, and quest_value() prices every failure
+## the same, so it would rank them all equal.
+## A shortcut, not an equal of the full search - a pair that only shines together
+## can be missed - which is why it only runs past TEAM_POOL_MAX.
+## `worn`: judge with the gear already worn, as the winnability probe does.
+func _promising(qi: int, forced: PackedInt32Array, cands: PackedInt32Array,
+                n: int, worn: bool = false) -> PackedInt32Array:
+    var ranked := []
+    for ki in cands:
+        var team := PackedInt32Array(forced)
+        team.append(ki)
+        var r := score_team(qi, team, _probe_gear(team) if worn else _optimistic_gear(team))
+        ranked.append([SPECIAL_SCORE if bool(r["special"]) else float(r["score"]), ki])
+    ranked.sort_custom(func(a, b): return float(a[0]) > float(b[0]))
+    var out := PackedInt32Array()
+    for i in range(mini(n, ranked.size())):
+        out.append(int(ranked[i][1]))
     return out
 
 
